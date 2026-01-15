@@ -165,7 +165,7 @@ async function getSuggestedConnections(): Promise<SuggestedConnection[]> {
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { user, isAuthenticated, logout, loading } = useAuth();
+  const { user, isAuthenticated, logout, loading, subscriptionLimits } = useAuth();
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [suggestedConnections, setSuggestedConnections] = useState<SuggestedConnection[]>([]);
@@ -191,6 +191,7 @@ export default function ProfilePage() {
   const [postVideoPreview, setPostVideoPreview] = useState<string | null>(null);
   const [postVisibility, setPostVisibility] = useState<string>('public');
   const [postCreating, setPostCreating] = useState(false);
+  const [videoValidationError, setVideoValidationError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && !isAuthenticated) {
@@ -279,6 +280,22 @@ export default function ProfilePage() {
           : conn
       )
     );
+  };
+
+  const handleCreatePostDialogClose = (open: boolean) => {
+    setCreatePostDialogOpen(open);
+    if (!open) {
+      // Reset form state when dialog is closed
+      setPostContent('');
+      setPostImage(null);
+      setPostVideo(null);
+      setPostImagePreview(null);
+      setPostVideoPreview(null);
+      setVideoValidationError(null);
+      setPostVisibility('public');
+      const input = document.getElementById('post-media') as HTMLInputElement;
+      if (input) input.value = '';
+    }
   };
 
   const handlePictureChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -566,7 +583,7 @@ export default function ProfilePage() {
           </Dialog>
 
           {/* Create Post Dialog */}
-          <Dialog open={createPostDialogOpen} onOpenChange={setCreatePostDialogOpen}>
+          <Dialog open={createPostDialogOpen} onOpenChange={handleCreatePostDialogClose}>
             <DialogContent className="max-w-2xl">
               <DialogHeader>
                 <DialogTitle>Create Post</DialogTitle>
@@ -653,6 +670,7 @@ export default function ProfilePage() {
                   setPostVideo(null);
                   setPostImagePreview(null);
                   setPostVideoPreview(null);
+                  setVideoValidationError(null);
                   setPostVisibility('public');
                 } catch (error: any) {
                   console.error('Error creating post:', error);
@@ -712,10 +730,18 @@ export default function ProfilePage() {
                       onClick={() => {
                         setPostVideo(null);
                         setPostVideoPreview(null);
+                        setVideoValidationError(null);
                       }}
                     >
                       <X className="h-4 w-4" />
                     </Button>
+                  </div>
+                )}
+
+                {/* Video Validation Error */}
+                {videoValidationError && (
+                  <div className="text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md p-3">
+                    {videoValidationError}
                   </div>
                 )}
 
@@ -744,12 +770,55 @@ export default function ProfilePage() {
                           } else if (isVideo) {
                             setPostImage(null);
                             setPostImagePreview(null);
-                            setPostVideo(file);
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              setPostVideoPreview(reader.result as string);
+                            setPostVideoPreview(null);
+                            setVideoValidationError(null);
+                            
+                            // Validate video file
+                            const fileSize = file.size; // in bytes
+                            const maxVideoSize = subscriptionLimits.maxVideoSize; // in MB
+                            const fileSizeMB = fileSize / (1024 * 1024); // Convert bytes to MB
+                            
+                            // Create video element to get duration
+                            const video = document.createElement('video');
+                            video.preload = 'metadata';
+                            video.onloadedmetadata = () => {
+                              window.URL.revokeObjectURL(video.src);
+                              const duration = video.duration; // in seconds
+                              const maxVideoLength = subscriptionLimits.maxVideoLength;
+                              
+                              let error: string | null = null;
+                              
+                              if (maxVideoSize && fileSizeMB > maxVideoSize) {
+                                error = `Video file size (${fileSizeMB.toFixed(2)} MB) exceeds the maximum allowed size (${maxVideoSize} MB)`;
+                              } else if (maxVideoLength && duration > maxVideoLength) {
+                                const maxLengthMin = Math.floor(maxVideoLength / 60);
+                                const maxLengthSec = Math.floor(maxVideoLength % 60);
+                                const durationMin = Math.floor(duration / 60);
+                                const durationSec = Math.floor(duration % 60);
+                                error = `Video duration (${durationMin}:${durationSec.toString().padStart(2, '0')}) exceeds the maximum allowed duration (${maxLengthMin}:${maxLengthSec.toString().padStart(2, '0')})`;
+                              }
+                              
+                              setVideoValidationError(error);
+                              
+                              if (!error) {
+                                setPostVideo(file);
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  setPostVideoPreview(reader.result as string);
+                                };
+                                reader.readAsDataURL(file);
+                              } else {
+                                setPostVideo(null);
+                                // Clear the file input
+                                e.target.value = '';
+                              }
                             };
-                            reader.readAsDataURL(file);
+                            video.onerror = () => {
+                              setVideoValidationError('Failed to load video. Please try another file.');
+                              setPostVideo(null);
+                              e.target.value = '';
+                            };
+                            video.src = URL.createObjectURL(file);
                           }
                         }
                       }}
@@ -792,6 +861,7 @@ export default function ProfilePage() {
                       setPostVideo(null);
                       setPostImagePreview(null);
                       setPostVideoPreview(null);
+                      setVideoValidationError(null);
                       setPostVisibility('public');
                     }}
                     disabled={postCreating}
@@ -800,7 +870,7 @@ export default function ProfilePage() {
                   </Button>
                   <Button 
                     type="submit" 
-                    disabled={postCreating || (!postContent.trim() && !postImage && !postVideo)}
+                    disabled={postCreating || (!postContent.trim() && !postImage && !postVideo) || !!videoValidationError}
                   >
                     {postCreating ? 'Posting...' : 'Post'}
                   </Button>
